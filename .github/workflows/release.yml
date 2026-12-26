@@ -21,7 +21,7 @@ jobs:
           rm -rf dist
           mkdir -p dist
           cp plugin.json index.js index.css icon.png preview.png README.md LICENSE dist/
-          cp -r i18n dist/
+          cp -r i18n resources dist/
           cd dist
           zip -r ../package.zip .
 

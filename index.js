@@ -13,7 +13,11 @@ const {
 } = require("siyuan");
 
 const PLUGIN_NAME = "siyuan-static-share";
-const PLUGIN_VERSION = "1.0.0";
+const PLUGIN_VERSION = "1.8.0";
+const OFFICE_WORKER = "light-share-office-password-v121.js";
+const OFFICE_PLUGIN_ROOT = "/plugins/siyuan-static-share/";
+const OFFICE_CARD_PATH = "/plugins/siyuan-office-bridge/editor.html";
+const OFFICE_CARD_ATTRIBUTES = ["custom-data-assets-office-original", "custom-data-assets-office-latest", "custom-data-assets-office-previous"];
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const AUTO_UPDATE_INTERVAL = 10000;
 const ACTIVE_ATTACHMENT_RE = /\.(?:html?|xhtml|svgz?|xml|xsl|mht(?:ml)?|js|mjs|css|wasm)$/i;
@@ -1033,6 +1037,76 @@ function exportAssetName(value) {
   } catch (error) { return null; }
 }
 
+function officeShareSource(value, encoded) {
+  if (!/^\/?assets\//.test(value || "") || value.includes("#")) return null;
+  const match = /^(\/?assets\/[^?]*)(?:\?box=(\d{14}-[a-z0-9]{7}))?$/.exec(value);
+  if (!match) return null;
+  let name;
+  if (encoded) name = exportAssetName(match[1]);
+  else {
+    const literal = match[1].replace(/^\/?assets\//, "");
+    try { name = exportAssetName("assets/" + literal.split("/").map(encodeURIComponent).join("/")); } catch (_) { return null; }
+  }
+  if (!name || name.length > 2048 || name.split("/").some(part => part.startsWith(".") || part.length > 240)) return null;
+  const ext = /\.(docx|xlsx|pptx)$/i.exec(name)?.[1]?.toLowerCase();
+  return ext && {name, box:match[2], ext};
+}
+
+function isOfficeFrame(el) {
+  return /^\/plugins\/siyuan-office-bridge\/editor\.html(?:[?#]|$)/.test(el.getAttribute("src") || "");
+}
+
+function convertOfficeCards(root, doc) {
+  root.querySelectorAll("iframe[src]").forEach(function (frame) {
+    if (!isOfficeFrame(frame)) return;
+    const parent = frame.closest('[data-type="NodeIFrame"]') || frame;
+    const url = new URL(frame.getAttribute("src"), "https://siyuan.invalid");
+    let source, title;
+    if (url.pathname === OFFICE_CARD_PATH && url.origin === "https://siyuan.invalid") {
+      const original = officeShareSource(url.searchParams.get("asset"), false);
+      const originalAttr = parent.getAttribute(OFFICE_CARD_ATTRIBUTES[0]);
+      const latestAttr = parent.getAttribute(OFFICE_CARD_ATTRIBUTES[1]);
+      const reference = originalAttr && officeShareSource(originalAttr, true);
+      const latest = latestAttr && officeShareSource(latestAttr, true);
+      if (original && (!originalAttr || reference && reference.name === original.name && reference.box === original.box) &&
+          (!latestAttr || original.box && latest && latest.box === original.box && latest.ext === original.ext)) {
+        source = latest || original;
+        title = (url.searchParams.get("label") || baseName(original.name)).replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,"").trim().slice(0,150);
+      }
+    }
+    const card = doc.createElement("section");
+    card.className = "sy-office";
+    if (source) {
+      const header = doc.createElement("header");
+      const label = doc.createElement("strong");
+      label.textContent = title || "Office 附件";
+      const download = doc.createElement("a");
+      download.setAttribute("href", "assets/" + source.name.split("/").map(encodeURIComponent).join("/"));
+      download.setAttribute("data-ss-office-file", source.ext);
+      download.setAttribute("data-ss-office-name", label.textContent);
+      download.setAttribute("download", label.textContent);
+      download.textContent = "下载附件";
+      const preview = doc.createElement("button");
+      preview.type = "button";
+      preview.setAttribute("data-ss-office-open","");
+      preview.textContent = "在线预览";
+      header.append(label, preview, download);
+      card.append(header);
+      const status = doc.createElement("p");
+      status.setAttribute("aria-live","polite");
+      status.setAttribute("data-ss-office-status","");
+      card.append(status);
+      const panel = doc.createElement("div");
+      panel.setAttribute("data-ss-office-panel","");
+      card.append(panel);
+    } else card.textContent = "此 Office 卡片没有可分享的附件。";
+    parent.replaceWith(card);
+  });
+  // Never send the note's private references to visitors, even for an
+  // older or malformed Office block that could not be converted.
+  for (const attr of OFFICE_CARD_ATTRIBUTES) root.querySelectorAll("[" + attr + "]").forEach(el => el.removeAttribute(attr));
+}
+
 function prepareMedia(root, settings, assetPrefix) {
   const assets = new Map();
   function collect(el, attr, requireFile, allowSvg) {
@@ -1046,6 +1120,7 @@ function prepareMedia(root, settings, assetPrefix) {
     const raw = value.replace(/^\/?assets\//, "").split(/[?#]/)[0];
     const publishedName = (assetPrefix || "") + name;
     const asset = assets.get(publishedName) || { requireFile: false, sources: new Set([name]) };
+    if (el.hasAttribute("data-ss-office-file")) asset.office = true;
     asset.requireFile = requireFile || asset.requireFile;
     if (!/[\\:<>"|?*]/.test(raw) || raw === name) asset.sources.add(raw);
     assets.set(publishedName, asset);
@@ -1056,7 +1131,7 @@ function prepareMedia(root, settings, assetPrefix) {
     const attr = el.tagName === "A" ? "href" : "src";
     const name = collect(el, attr, true, false);
     if (name && attr === "href" && !/\.(?:pdf|png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(name)) {
-      el.setAttribute("download", baseName(name));
+      if (!el.hasAttribute("data-ss-office-file")) el.setAttribute("download", baseName(name));
     }
   });
   root.querySelectorAll("video[poster]").forEach(function (el) { collect(el, "poster", true, false); });
@@ -1263,6 +1338,7 @@ function normalizeContent(content, settings, assetPrefix) {
   convertCallouts(root, parsed);
   wrapMath(root, parsed);
   wrapTables(root, parsed);
+  convertOfficeCards(root, parsed);
   sanitizeTree(root);
   convertSemanticBlocks(root, parsed);
   extractImageBlocks(root, parsed);
@@ -1606,6 +1682,177 @@ function imagePreviewRuntime() {
   });
 }
 
+function officePreviewRuntime() {
+  const origin = "https://124.222.193.241:6258";
+  const max = 32 * 1024 * 1024;
+  const format = {
+    docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation"
+  };
+  const states = new WeakMap();
+  const views = new Set();
+  const scope = new URL("./assets/", location.href);
+
+  function localAsset(href) {
+    if (!/^assets\//.test(href || "") || /[?#\\]/.test(href)) return null;
+    const url = new URL(href, location.href);
+    if (url.origin !== location.origin || !url.pathname.startsWith(scope.pathname)) return null;
+    return url;
+  }
+  function report(card, message) { card.querySelector("[data-ss-office-status]").textContent = message; }
+  function dispose(state) {
+    clearTimeout(state.timer);
+    clearTimeout(state.workerTimer);
+    state.controller?.abort();
+    state.worker?.terminate();
+    state.frame?.remove();
+    state.panel.replaceChildren();
+    states.delete(state.card);
+    views.delete(state);
+  }
+  function returnedError(state, message) {
+    dispose(state);
+    state.button.textContent = "重新预览";
+    report(state.card,message);
+  }
+  async function loadBytes(url, signal) {
+    const r = await fetch(url,{credentials:"omit", redirect:"error", cache:"no-store", signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])});
+    if (!r.ok || /html|json/i.test(r.headers.get("content-type") || "")) throw new Error("共享附件暂不可读取。");
+    if (Number(r.headers.get("content-length")) > max) throw new Error("附件超过在线预览上限（32 MB）。可以下载。");
+    const reader = r.body.getReader();
+    let total = 0;
+    const parts = [];
+    try {
+      for (;;) {
+        const {done,value} = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > max) { void reader.cancel(); throw new Error("附件超过在线预览上限（32 MB）。可以下载。"); }
+        parts.push(value);
+      }
+    } finally { reader.releaseLock(); }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const part of parts) {bytes.set(part,offset);offset += part.length;}
+    return bytes.buffer;
+  }
+  function askOfficePassword(state, buffer) {
+    const url = localAsset(state.link.getAttribute("data-ss-office-worker"));
+    if (!url) return returnedError(state,"这个共享副本需要 Office 文件密码。请下载，或请发布者更新分享。");
+    const form = document.createElement("form");
+    form.autocomplete = "off";
+    const label = document.createElement("label");
+    label.textContent = "Office 文件打开密码";
+    const input = document.createElement("input");
+    input.type = "password";
+    input.required = true;
+    input.maxLength = 255;
+    input.autocomplete = "new-password";
+    label.append(input);
+    const submit = document.createElement("button");
+    submit.textContent = "解锁预览";
+    form.append(label,submit);
+    state.panel.replaceChildren(form);
+    report(state.card,"输入 Office 文件密码后预览。密码不会发送到 Office 服务。");
+    form.addEventListener("submit",function(event) {
+      event.preventDefault();
+      if (submit.disabled || !input.value) return;
+      const password = input.value;
+      input.value = "";
+      const worker = state.worker = new Worker(url);
+      const candidate = buffer.slice(0);
+      submit.disabled = true;
+      function stop() { clearTimeout(state.workerTimer); worker.terminate(); state.worker = null; submit.disabled = false; }
+      worker.onmessage = ({data}) => {
+        stop();
+        if (data?.error === "password") { report(state.card,"Office 文件密码不正确，请重试。"); input.focus(); return; }
+        if (!(data?.buffer instanceof ArrayBuffer) || data.buffer.byteLength > max) {
+          report(state.card,"密码保护格式未能打开，可以下载原文件。"); return;
+        }
+        show(state,data.buffer);
+      };
+      worker.onerror = () => { stop(); report(state.card,"预览密码组件加载失败，可以下载原文件。"); };
+      state.workerTimer = setTimeout(() => {stop();report(state.card,"处理密码超时，请重试或下载。");},45000);
+      worker.postMessage({id:1, op:"unlock", buffer:candidate, password},[candidate]);
+    });
+  }
+  function show(state, buffer) {
+    const url = new URL("/editor",origin);
+    state.id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n=>n.toString(16).padStart(2,"0")).join("");
+    url.search = new URLSearchParams({embed:"1",requestId:state.id,parentOrigin:location.origin,editing:"0",lang:"zh-CN",compactToolbar:"1"}).toString();
+    const frame = document.createElement("iframe");
+    frame.title = "Office 只读预览";
+    frame.setAttribute("sandbox","allow-scripts allow-same-origin");
+    frame.referrerPolicy = "no-referrer";
+    frame.src = url.href;
+    state.frame = frame;
+    state.buffer = buffer;
+    const full = document.createElement("button");
+    full.type = "button";
+    full.textContent = "放大预览";
+    full.addEventListener("click",function() {
+      if (document.fullscreenElement) {void document.exitFullscreen().catch(()=>{}); return;}
+      const fallback = () => state.panel.classList.toggle("sy-office--expanded");
+      if (state.panel.requestFullscreen) void state.panel.requestFullscreen().catch(fallback);
+      else fallback();
+    });
+    state.panel.replaceChildren(full,frame);
+    report(state.card,"正在加载 Office 预览…");
+    state.timer = setTimeout(()=>returnedError(state,"Office 预览加载超时，可以重试或下载。"),65000);
+  }
+  window.addEventListener("message",function(event) {
+    if (event.origin !== origin || !event.data) return;
+    const state = Array.from(views).find(v=>v.id === event.data.requestId && v.frame?.contentWindow === event.source);
+    if (!state) return;
+    if (event.data.type === "xinghuo-office-ready" && state.buffer) {
+      const buffer = state.buffer;
+      delete state.buffer;
+      const ext = state.link.getAttribute("data-ss-office-file");
+      const label = state.link.getAttribute("data-ss-office-name");
+      const fileName = label?.toLowerCase().endsWith("." + ext) ? label : (label || "Office") + "." + ext;
+      event.source.postMessage({type:"xinghuo-office-open",requestId:state.id,buffer,fileName,fileType:ext,mimeType:format[ext]},origin,[buffer]);
+    }
+    if (event.data.type === "xinghuo-office-opened") {
+      clearTimeout(state.timer);
+      report(state.card,"只读预览 · 不会修改思源里的原附件");
+    }
+    if (event.data.type === "xinghuo-office-error" || event.data.type === "xinghuo-office-password-required") {
+      returnedError(state,"Office 未能打开文件，可以下载原附件。");
+    }
+  });
+  document.querySelectorAll(".sy-office [data-ss-office-open]").forEach(function (button) {
+    button.addEventListener("click",async function () {
+      const card = button.closest(".sy-office");
+      const old = states.get(card);
+      if (old) {dispose(old); button.textContent="在线预览"; report(card,""); return;}
+      const link = card.querySelector("[data-ss-office-file]");
+      const url = link && localAsset(link.getAttribute("href"));
+      if (!url || !Object.hasOwn(format,link.getAttribute("data-ss-office-file")) || !/^https?:$/.test(location.protocol)) {
+        report(card,"此页面无法在线读取附件，请使用分享链接或下载附件。"); return;
+      }
+      const state = {card, link, button, panel:card.querySelector("[data-ss-office-panel]"), controller:new AbortController()};
+      states.set(card,state);
+      views.add(state);
+      button.textContent = "关闭预览";
+      report(card,"正在读取共享附件…");
+      try {
+        const bytes = await loadBytes(url,state.controller.signal);
+        if (states.get(card) !== state) return;
+        const data = new DataView(bytes);
+        if (bytes.byteLength > 8 && data.getUint32(0,true) === 0xe011cfd0 && data.getUint32(4,true) === 0xe11ab1a1) askOfficePassword(state,bytes);
+        else if (bytes.byteLength > 4 && data.getUint32(0,true) === 0x04034b50) show(state,bytes);
+        else returnedError(state,"附件不是可预览的 Office 格式。");
+      } catch (err) {
+        if (states.get(card) === state) returnedError(state,err?.message || "读取失败，可以下载。");
+      }
+    });
+  });
+  window.addEventListener("pagehide",function () {
+    for (const state of views) { dispose(state);state.button.textContent="在线预览";report(state.card,""); }
+  });
+}
+
 function pageRuntimeScript(useKatex, useHighlight, pageUrl, gate, slug) {
   const gateLines = gateScriptLines(gate, slug);
   return [
@@ -1617,6 +1864,7 @@ function pageRuntimeScript(useKatex, useHighlight, pageUrl, gate, slug) {
     "      if (renderDone) return; renderDone = true;",
     "    (" + imagePreviewRuntime.toString() + ")();",
     "    (" + folderNavigationRuntime.toString() + ")();",
+    "    (" + officePreviewRuntime.toString() + ")();",
     "    document.addEventListener('click', function (e) {",
     "      var btn = e.target.closest('[data-action=\"copy-code\"]');",
     "      if (btn) {",
@@ -1983,6 +2231,13 @@ function renderPage(options) {
     html = html.replace('<div class="sy-layout">', '<div class="sy-layout sy-layout--folder">')
       .replace('<header class="sy-doc-head">', '<header class="sy-doc-head sy-doc-head--folder">');
   }
+  const officeStyle = String(options.content || "").includes('class="sy-office"') ? '<style>\n' +
+    '.sy-office{border:1px solid var(--sy-border);border-radius:8px;background:var(--sy-surface);padding:12px}\n' +
+    '.sy-office header,.sy-office form{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}.sy-office strong{margin-inline-end:auto}\n' +
+    '.sy-office button,.sy-office input{font:inherit;padding:4px 9px;border:1px solid var(--sy-border-control);border-radius:5px;background:var(--sy-paper);color:var(--sy-ink)}\n' +
+    '.sy-office button{cursor:pointer}.sy-office input{margin-inline-start:8px;max-width:80vw}.sy-doc .sy-office p:empty{display:none}.sy-doc .sy-office p:not(:empty){margin-top:8px}\n' +
+    '.sy-office iframe{display:block;width:100%;height:clamp(340px,65vh,720px);border:0;margin-top:8px}.sy-office [data-ss-office-panel]:fullscreen{padding:8px;background:var(--sy-paper)}\n' +
+    '.sy-office [data-ss-office-panel]:fullscreen iframe,.sy-office .sy-office--expanded iframe{height:calc(100vh - 56px)}\n</style>' : "";
   // v1.1：受密码保护时正文放入 <template>（不进 DOM、读屏器不读），解锁后由脚本搬入 .sy-doc
   const bodyContent = options.gated
     ? '<template id="sy-gated-content">' + options.content + "</template>"
@@ -1998,7 +2253,7 @@ function renderPage(options) {
     ["{{UPDATED_AT}}", esc(options.updatedAt)],
     ["{{READ_META}}", options.folder ? esc(t("folder.summary")) : "约 " + Math.max(1, Math.ceil(options.words / 400)) + " 分钟读完"],
     ["{{WORD_COUNT}}", String(options.words)],
-    ["{{HEAD_RESOURCES}}", options.head],
+    ["{{HEAD_RESOURCES}}", (options.head || "") + officeStyle],
     ["{{BODY_SCRIPTS}}", options.scripts],
     ["{{DOC_CONTENT}}", bodyContent],
     ["{{FOOTER_BRAND}}", esc(options.footerBrand || "")],
@@ -2415,7 +2670,7 @@ class StaticSharePlugin extends Plugin {
       let body = "";
       if (!entry.marked) {
         const response = await postAPI("/api/export/exportHTML", {
-          id: entry.id, pdf: false, merge: false, addTitle: false, keepFold: false, savePath: ""
+          id: entry.id, notebook: doc.notebookId, pdf: false, merge: false, addTitle: false, keepFold: false, savePath: ""
         }, 120000);
         const data = response && response.code === 0 && response.data;
         if (!data || data.id !== entry.id || typeof data.content !== "string") throw new Error(t("folder.readFailed"));
@@ -2496,7 +2751,7 @@ class StaticSharePlugin extends Plugin {
     let data = {};
     if (!folder) {
       const response = await postAPI("/api/export/exportHTML", {
-        id: docId, pdf: false, merge: !!settings.merge, keepFold: false, savePath: ""
+        id: docId, ...(notebookId ? {notebook: notebookId} : {}), pdf: false, merge: !!settings.merge, keepFold: false, savePath: ""
       }, 120000);
       if (!response || response.code !== 0) throw new Error((response && response.msg) || t("error.exportUnknown"));
       data = response.data || {};
@@ -2571,6 +2826,7 @@ class StaticSharePlugin extends Plugin {
     const files = [];
     const total = normalized.assets.size;
     const inlineSources = new Map();
+    const officePublished = new Map();
     if (!quiet && total > 3) this.updateProgress(t("progress.images", 0, total));
     for (const [name, asset] of normalized.assets) {
       if (!quiet && this.cancelled) break;
@@ -2589,6 +2845,14 @@ class StaticSharePlugin extends Plugin {
           } catch (error) { readError = error; }
         }
         if (!bytes) throw readError;
+        let officeProtected = false;
+        if (asset.office) {
+          const signature = bytes.length >= 8 && new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+          officeProtected = !!signature && signature.getUint32(0,true) === 0xe011cfd0 && signature.getUint32(4,true) === 0xe11ab1a1;
+          if (!officeProtected && !(signature && signature.getUint32(0,true) === 0x04034b50)) {
+            throw new Error("共享 Office 附件不是可识别的文件格式。");
+          }
+        }
         if (!asset.requireFile && (settings.imageMode === "inline" || /\.svg$/i.test(name))) {
           // 单文件模式：只在 img 节点上改成 data URI，绝不对 HTML 字符串做全局替换，
           // 否则代码示例里出现的 assets/xxx.png 字样也会被误改。
@@ -2604,12 +2868,45 @@ class StaticSharePlugin extends Plugin {
             catch (error) { remoteErrors.push(name + ": " + ((error && error.message) || error)); }
           }
         }
+        if (asset.office) officePublished.set(name,officeProtected);
         written++;
       } catch (error) {
         missing++;
         this.log("资源写入失败 " + name + ": " + (error && error.message));
       }
       if (!quiet && total) this.updateProgress(t("progress.images", written + missing, total));
+    }
+    const cards = normalized.root.querySelectorAll(".sy-office [data-ss-office-file]");
+    if (cards.length) {
+      let workerURL;
+      if ([...officePublished.values()].includes(true)) {
+        const workerName = (folder ? normalized.generation + "/" : "") + OFFICE_WORKER;
+        const workerFile = pageDir + "/assets/" + workerName;
+        try {
+          const worker = await getBytes(OFFICE_PLUGIN_ROOT + "resources/" + OFFICE_WORKER);
+          if (!worker.length || worker.length > 2 * 1024 * 1024 ||
+              !decodeUtf8(worker.subarray(0,96)).includes("(()=>")) throw new Error("Office worker unavailable");
+          await putBytes(workerFile,worker,false);
+          files.push(workerName);
+          if (remote) await remotePutBytes(settings,workerFile,worker,false);
+          else if (qiniu) await qiniuUploadBytes(settings,qiniuKeyOf(settings,workerFile),worker);
+          workerURL = "assets/" + workerName;
+        } catch (error) {
+          const message = "Office 密码组件: " + ((error && error.message) || error);
+          if (remote || qiniu) remoteErrors.push(message);
+          else this.log(message);
+        }
+      }
+      cards.forEach(function(link) {
+        const name = exportAssetName(link.getAttribute("href"));
+        if (!officePublished.has(name)) {
+          const card = link.closest(".sy-office");
+          card.querySelector("[data-ss-office-open]").remove();
+          link.remove();
+          card.querySelector("[data-ss-office-status]").textContent = "此附件未能随页面发布。请联系分享者。";
+        } else if (officePublished.get(name) && workerURL) link.setAttribute("data-ss-office-worker",workerURL);
+      });
+      normalized.html = normalized.root.innerHTML;
     }
     if (inlineSources.size) {
       Array.prototype.forEach.call(normalized.root.querySelectorAll("img"), function (img) {

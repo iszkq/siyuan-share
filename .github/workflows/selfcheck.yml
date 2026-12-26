@@ -31,3 +31,7 @@ jobs:
       - name: Runtime verify
         working-directory: siyuan-static-share
         run: node tools/runtime-verify.js
+
+      - name: Office share verify
+        working-directory: siyuan-static-share
+        run: node tools/office-verify.js
