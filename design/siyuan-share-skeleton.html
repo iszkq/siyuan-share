@@ -122,6 +122,7 @@
   var saved = null;
   try { saved = localStorage.getItem(KEY); } catch (e) {}
   var root = document.documentElement;
+  if (root.dataset.ssPresentation === 'editor') return;
   if (saved === 'light' || saved === 'dark') root.setAttribute('data-theme', saved);
   else root.removeAttribute('data-theme');
 
@@ -150,14 +151,16 @@
   if (!btn) return;
   var widths = ['standard', 'wide', 'full'];
   var labels = ['标准', '宽屏', '超宽'];
-  var index = 1;
-  btn.addEventListener('click', function () {
-    index = (index + 1) % widths.length;
+  var index = widths.indexOf(document.documentElement.dataset.width);
+  if (index < 0) index = 1;
+  function updateWidth() {
     document.documentElement.dataset.width = widths[index];
     btn.querySelector('[data-width-label]').textContent = labels[index];
     btn.title = '正文宽度：' + labels[index];
     btn.setAttribute('aria-label', btn.title + '，点击切换');
-  });
+  }
+  updateWidth();
+  btn.addEventListener('click', function () { index = (index + 1) % widths.length; updateWidth(); });
 })();
 
 /* 复制链接 */

@@ -1,4 +1,12 @@
 {
+  "settings.presentation": "分享页样式",
+  "settings.opt.editor": "编辑器原样（只读）",
+  "settings.opt.editorial": "原版阅读排版",
+  "settings.presentationHint": "编辑器原样沿用发布端当前主题和编辑器样式；下方的浅色/深色设置只用于原版阅读排版。",
+  "reader.styleFallback": "部分思源样式暂时不可用，已使用备用样式。请稍后更新分享。",
+  "reader.embeddedUnavailable": "该嵌入内容需要在思源中打开。",
+  "reader.copyCode": "复制代码",
+  "share.autoUpdateTheme": "思源运行时会检查已保存的文档和当前外观，更新原链接；访客刷新网页后可见。",
   "folder.share": "分享文件夹",
   "folder.resolving": "分享...",
   "folder.settings": "文件夹分享设置",

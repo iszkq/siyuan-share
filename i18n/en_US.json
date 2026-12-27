@@ -1,4 +1,12 @@
 {
+  "settings.presentation": "Share page appearance",
+  "settings.opt.editor": "Match editor (read only)",
+  "settings.opt.editorial": "Classic reading layout",
+  "settings.presentationHint": "Match editor uses the publisher's current theme and editor styles. The light/dark setting below applies only to the classic layout.",
+  "reader.styleFallback": "Some SiYuan styles were unavailable. Fallback styles were used; update the share to try again.",
+  "reader.embeddedUnavailable": "Open this embedded content in SiYuan.",
+  "reader.copyCode": "Copy code",
+  "share.autoUpdateTheme": "While SiYuan is running, saved content and appearance changes update the same link. Visitors can refresh to see them.",
   "folder.share": "Share folder",
   "folder.resolving": "Share...",
   "folder.settings": "Folder share settings",

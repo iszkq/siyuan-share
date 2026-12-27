@@ -253,7 +253,7 @@ console.log("\n[F] 就地应用分享权限：正文保留 / 链接不变 / 状�
   vm.createContext(sb2);
   vm.runInContext(src2 + "\n;globalThis.__cls=StaticSharePlugin;", sb2);
   const inst = new sb2.__cls();
-  inst.settings = { domain: "https://note.imask.cc", pathPrefix: "public", theme: "auto",
+  inst.settings = { domain: "https://note.imask.cc", pathPrefix: "public", theme: "auto", presentation: "editorial",
     footerBrand: "署名", footerNote: "说明", password: "",
     singleFile: false, math: "off", highlight: "off", staticDir: "_static" };
   inst.state = { pages: { abc: { docId: "d1", docName: "测试", protected: false, updatedAt: 1 } }, slugs: { d1: "abc" } };
@@ -483,7 +483,7 @@ console.log("\n[F] 就地应用分享权限：正文保留 / 链接不变 / 状�
     thumb.click();
     const overlay = viewDoc.querySelector("dialog.sy-image-preview");
     check("Clicking a picture opens a larger preview", overlay.open && overlay.querySelector("img").src === thumb.src);
-    overlay.querySelector("button").click();
+    overlay.querySelector(".sy-image-preview__tools button:last-child").click();
     check("Closing the preview restores keyboard focus", !overlay.open && viewDoc.activeElement === thumb);
     thumb.dispatchEvent(new view.dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     check("Standalone pictures can also be opened with the keyboard", overlay.open);
